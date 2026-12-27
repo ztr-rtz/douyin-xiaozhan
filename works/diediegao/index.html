@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="openplay-orientation" content="portrait">
+<title>叠叠高</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#1a1b3a; }
+  canvas { display:block; touch-action:none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+'use strict';
+  // 首屏就绪：同步初始化时取得回调，首帧画好且点按可用后调用一次。
+  // 普通浏览器没有 dy，做守卫后照常运行。
+  // 普通浏览器没有 dy：先补一个空桩，再无条件取首屏就绪回调
+  if (typeof dy === 'undefined') {
+    window.dy = { deferFeedReady: function(){ return function(){}; } };
+  }
+  const ready = dy.deferFeedReady();
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var W = 0, H = 0, DPR = 1;
+  var BH = 34;                 // 方块高度
+  var state = 'menu';          // menu | playing | over
+  var blocks = [], falling = [], particles = [];
+  var cur = null, score = 0, best = 0;   // 最高分只存内存
+  var camY = 0, camTarget = 0, shake = 0, perfectStreak = 0, flash = 0;
+  var overAt = 0, btnRect = null, btnPressed = 0;
+  var FONT = '"PingFang SC","Microsoft YaHei",sans-serif';
+  var stars = [];
+  for (var i = 0; i < 90; i++) {
+    stars.push({x:Math.random(), y:Math.random(), r:Math.random()*1.6+.4, p:Math.random()*6.28});
+  }
+  function resize(){
+    var oldW = W;
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (oldW > 0 && W !== oldW) {
+      var k = W / oldW, j;
+      for (j = 0; j < blocks.length; j++) { blocks[j].x *= k; blocks[j].w *= k; }
+      for (j = 0; j < falling.length; j++) { falling[j].x *= k; falling[j].w *= k; }
+      if (cur) { cur.x *= k; cur.w *= k; }
+    }
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  function colorFor(level){
+    var hue = (258 + level * 9) % 360;
+    return {top:'hsl('+hue+',72%,68%)', left:'hsl('+hue+',65%,52%)', right:'hsl('+hue+',60%,42%)'};
+  }
+  function baseY(){ return H - 90; }
+  function levelY(level){ return baseY() - level * BH; }
+  function maxBlockW(){ return Math.min(W * 0.62, 300); }
+  function reset(){
+    blocks = []; falling = []; particles = [];
+    score = 0; perfectStreak = 0; camY = 0; camTarget = 0; shake = 0; flash = 0;
+    var w = maxBlockW();
+    blocks.push({x:(W - w) / 2, w:w, level:0});
+    spawn();
+  }
+  function spawn(){
+    var prev = blocks[blocks.length - 1];
+    var level = blocks.length;
+    var speed = Math.min(2.2 + level * 0.14, 7.5);
+    var dir = level % 2 ? 1 : -1;
+    cur = {x: dir > 0 ? -prev.w : W, w: prev.w, level: level, dir: dir, speed: speed};
+  }
+  function burst(x, y, color, n){
+    for (var i = 0; i < n; i++) {
+      particles.push({x:x, y:y, vx:(Math.random()-.5)*7, vy:-Math.random()*5-1,
+                      life:1, color:color, r:Math.random()*4+2});
+    }
+  }
+  function vibrate(ms){
+    try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {}
+  }
+  function drop(){
+    if (state !== 'playing' || !cur) return;
+    var prev = blocks[blocks.length - 1];
+    var left = Math.max(cur.x, prev.x), right = Math.min(cur.x + cur.w, prev.x + prev.w);
+    var overlap = right - left;
+    var y = levelY(cur.level) + camY;
+    if (overlap <= 0) {
+      falling.push({x:cur.x, w:cur.w, y:y, vy:0, rot:0, vr:(Math.random()-.5)*.12, level:cur.level});
+      cur = null; gameOver(); return;
+    }
+    var offset = cur.x - prev.x;
+    if (Math.abs(offset) <= 7) {
+      // 完美对齐：方块变宽一点
+      perfectStreak++;
+      var grow = Math.min(perfectStreak * 2, 10);
+      var nw = Math.min(prev.w + grow, maxBlockW());
+      blocks.push({x: prev.x - (nw - prev.w) / 2, w: nw, level: cur.level});
+      flash = 1; burst(prev.x + prev.w / 2, y, '#ffe27a', 26);
+      vibrate(18);
+    } else {
+      // 切掉悬空部分，掉下去
+      perfectStreak = 0;
+      var cutW = cur.w - overlap;
+      var cutX = offset > 0 ? right : cur.x;
+      falling.push({x:cutX, w:cutW, y:y, vy:0, rot:0, vr:(offset > 0 ? 1 : -1) * .09, level:cur.level});
+      blocks.push({x:left, w:overlap, level:cur.level});
+      shake = Math.min(3 + cutW / 18, 8);
+      vibrate(35);
+    }
+    score++;
+    if (score > best) best = score;
+    camTarget = Math.max(0, (blocks.length - 7) * BH);
+    spawn();
+  }
+  function verdict(s){
+    if (s >= 40) return '封神了！这手稳得离谱';
+    if (s >= 30) return '叠塔大师，评论区等你晒成绩';
+    if (s >= 22) return '很强！离大师只差一点点';
+    if (s >= 15) return '不错哦，再来一把冲 20 层';
+    if (s >= 9)  return '有手感了，完美对齐能让方块变宽';
+    if (s >= 4)  return '热身完毕，再试一次';
+    return '手滑了？点准一点再来';
+  }
+  function gameOver(){
+    state = 'over';
+    overAt = performance.now();
+  }
+  function start(){
+    reset();
+    state = 'playing';
+  }
+  function onTap(x, y){
+    if (state === 'playing') { drop(); return; }
+    if (state === 'over' && performance.now() - overAt < 650) return;
+    if (btnRect && x >= btnRect.x && x <= btnRect.x + btnRect.w &&
+        y >= btnRect.y && y <= btnRect.y + btnRect.h) {
+      btnPressed = performance.now();
+      start();
+    }
+  }
+  if (window.PointerEvent) {
+    canvas.addEventListener('pointerdown', function(e){
+      e.preventDefault();
+      onTap(e.clientX, e.clientY);
+    });
+  } else {
+    canvas.addEventListener('touchstart', function(e){
+      e.preventDefault();
+      var t = e.changedTouches && e.changedTouches[0];
+      if (t) onTap(t.clientX, t.clientY);
+    }, {passive:false});
+  }
+  function roundRectPath(x, y, w, h, r){
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.arcTo(x + w, y, x + w, y + r, r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+    ctx.lineTo(x + r, y + h);
+    ctx.arcTo(x, y + h, x, y + h - r, r);
+    ctx.lineTo(x, y + r);
+    ctx.arcTo(x, y, x + r, y, r);
+    ctx.closePath();
+  }
+  function drawBlock(x, y, w, level, alpha){
+    var c = colorFor(level), d = 10;
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    // 右侧面
+    ctx.fillStyle = c.right;
+    ctx.beginPath();
+    ctx.moveTo(x + w, y); ctx.lineTo(x + w + d, y - d);
+    ctx.lineTo(x + w + d, y - d + BH); ctx.lineTo(x + w, y + BH);
+    ctx.closePath(); ctx.fill();
+    // 顶面
+    ctx.fillStyle = c.top;
+    ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(x + d, y - d);
+    ctx.lineTo(x + w + d, y - d); ctx.lineTo(x + w, y);
+    ctx.closePath(); ctx.fill();
+    // 正面
+    ctx.fillStyle = c.left;
+    ctx.fillRect(x, y, w, BH);
+    ctx.fillStyle = c.right;
+    ctx.fillRect(x, y + BH - 7, w, 7);
+    ctx.fillStyle = 'rgba(255,255,255,.16)';
+    ctx.fillRect(x, y, w, 3);
+    ctx.restore();
+  }
+  function drawButton(label, cx, cy){
+    var w = 196, h = 58;
+    var scale = (performance.now() - btnPressed < 120) ? 0.94 : 1;
+    btnRect = {x: cx - w / 2, y: cy - h / 2, w: w, h: h};
+    ctx.save();
+    ctx.translate(cx, cy); ctx.scale(scale, scale); ctx.translate(-cx, -cy);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffcf5e';
+    roundRectPath(cx - w / 2, cy - h / 2, w, h, h / 2);
+    ctx.fill();
+    ctx.fillStyle = '#2d2a5e';
+    ctx.font = '800 20px ' + FONT;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, cy + 1);
+    ctx.restore();
+  }
+  function drawHUD(){
+    ctx.save();
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = '800 56px ' + FONT;
+    ctx.fillText(String(score), 20, 18);
+    ctx.globalAlpha = .75;
+    ctx.font = '400 13px ' + FONT;
+    ctx.fillText('层', 22, 82);
+    ctx.globalAlpha = .85;
+    ctx.textAlign = 'right';
+    ctx.font = '400 14px ' + FONT;
+    ctx.fillText('最高纪录', W - 20, 22);
+    ctx.font = '700 22px ' + FONT;
+    ctx.fillText(best + ' 层', W - 20, 44);
+    ctx.restore();
+  }
+  function drawOverlay(t){
+    var showOver = state === 'over' && performance.now() - overAt >= 650;
+    if (state !== 'menu' && !showOver) { if (state !== 'over') btnRect = null; return; }
+    ctx.save();
+    ctx.fillStyle = 'rgba(16,14,40,.45)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    var cx = W / 2, cy = H / 2;
+    if (state === 'menu') {
+      ctx.font = '900 52px ' + FONT;
+      ctx.fillText('叠 叠 高', cx, cy - 118);
+      ctx.globalAlpha = .9;
+      ctx.font = '400 16px ' + FONT;
+      ctx.fillText('方块左右滑动，点屏幕放下它', cx, cy - 58);
+      ctx.fillText('对得越准，方块越不会变窄', cx, cy - 30);
+      ctx.fillText('你能叠到第几层？', cx, cy - 2);
+      ctx.globalAlpha = 1;
+      drawButton('开始叠', cx, cy + 62);
+    } else {
+      ctx.font = '900 84px ' + FONT;
+      ctx.fillText(String(score), cx, cy - 108);
+      ctx.font = '700 20px ' + FONT;
+      ctx.fillText(verdict(score), cx, cy - 44);
+      ctx.globalAlpha = .9;
+      ctx.font = '400 16px ' + FONT;
+      ctx.fillText('最高纪录 ' + best + ' 层', cx, cy - 12);
+      ctx.globalAlpha = 1;
+      drawButton('再来一把', cx, cy + 52);
+    }
+    ctx.restore();
+  }
+  var t = 0;
+  function frame(){
+    t += 0.016;
+    // 背景渐变（原 DOM 版 body 背景，现画进画布）
+    ctx.globalAlpha = 1;
+    // 背景色带：#1a1b3a -> #2d2a5e -> #4a3a7a（原渐变三段色标）
+    var bands = 28, bh2 = H / bands;
+    for (var bi = 0; bi < bands; bi++) {
+      var bt = bi / (bands - 1), br, bgc, bb;
+      if (bt < .55) { var bk = bt / .55; br = 26 + 19*bk; bgc = 27 + 15*bk; bb = 58 + 36*bk; }
+      else { var bk2 = (bt - .55) / .45; br = 45 + 29*bk2; bgc = 42 + 16*bk2; bb = 94 + 28*bk2; }
+      ctx.fillStyle = 'rgb(' + Math.round(br) + ',' + Math.round(bgc) + ',' + Math.round(bb) + ')';
+      ctx.fillRect(0, bi * bh2, W, bh2 + 1);
+    }
+    // 星星
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      ctx.globalAlpha = .35 + .35 * Math.sin(t * 2 + s.p);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(s.x * W, (s.y * H + camY * .25) % H, s.r, 0, 6.29); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // 月亮
+    ctx.fillStyle = '#ffe9a8';
+    ctx.beginPath(); ctx.arc(W - 64, 86, 26, 0, 6.29); ctx.fill();
+    ctx.fillStyle = '#2d2a5e';
+    ctx.beginPath(); ctx.arc(W - 52, 78, 22, 0, 6.29); ctx.fill();
+    camY += (camTarget - camY) * .08;
+    ctx.save();
+    if (shake > 0) {
+      ctx.translate((Math.random()-.5)*shake, (Math.random()-.5)*shake);
+      shake *= .86; if (shake < .2) shake = 0;
+    }
+    // 地面
+    var gy = baseY() + BH + camY;
+    if (gy < H + 60) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#332b66'; ctx.fillRect(0, gy, W, H - gy + 60);
+      ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.fillRect(0, gy, W, 3);
+    }
+    // 已叠的塔
+    for (var j = 0; j < blocks.length; j++) {
+      var b = blocks[j], by = levelY(b.level) + camY;
+      if (by > H + 50 || by < -80) continue;
+      drawBlock(b.x, by, b.w, b.level);
+    }
+    // 掉落的切块
+    for (var k = falling.length - 1; k >= 0; k--) {
+      var f = falling[k];
+      f.vy += .55; f.y += f.vy; f.rot += f.vr;
+      ctx.save();
+      ctx.translate(f.x + f.w / 2, f.y + BH / 2); ctx.rotate(f.rot);
+      drawBlock(-f.w / 2, -BH / 2, f.w, f.level, Math.max(0, 1 - (f.y - H) / 220));
+      ctx.restore();
+      if (f.y > H + 260) falling.splice(k, 1);
+    }
+    // 当前移动的方块 + 对齐参考线
+    if (cur && state === 'playing') {
+      cur.x += cur.dir * cur.speed;
+      if (cur.x > W) { cur.x = W; cur.dir = -1; }
+      if (cur.x + cur.w < 0) { cur.x = -cur.w; cur.dir = 1; }
+      var cy2 = levelY(cur.level) + camY;
+      var prev = blocks[blocks.length - 1];
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,.28)';
+      ctx.setLineDash([5, 7]); ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(prev.x, cy2); ctx.lineTo(prev.x, cy2 + BH);
+      ctx.moveTo(prev.x + prev.w, cy2); ctx.lineTo(prev.x + prev.w, cy2 + BH);
+      ctx.stroke(); ctx.restore();
+      drawBlock(cur.x, cy2, cur.w, cur.level);
+    }
+    // 粒子
+    for (var p = particles.length - 1; p >= 0; p--) {
+      var pt = particles[p];
+      pt.x += pt.vx; pt.y += pt.vy; pt.vy += .22; pt.life -= .025;
+      if (pt.life <= 0) { particles.splice(p, 1); continue; }
+      ctx.globalAlpha = pt.life; ctx.fillStyle = pt.color;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, 6.29); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    drawHUD();
+    if (state === 'playing') {
+      ctx.save();
+      ctx.globalAlpha = .65 + .3 * Math.sin(t * 3.9);
+      ctx.fillStyle = '#fff';
+      ctx.font = '400 14px ' + FONT;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText('点一下屏幕放下方块', W / 2, H - 26);
+      ctx.restore();
+    }
+    if (flash > 0) {
+      ctx.fillStyle = 'rgba(255,226,122,' + (flash * .14) + ')';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(255,240,190,' + Math.min(1, flash + .3) + ')';
+      ctx.font = '900 30px ' + FONT;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(perfectStreak > 1 ? '完美 ×' + perfectStreak : '完美！', W / 2, H * .3);
+      flash -= .05;
+    }
+    drawOverlay(t);
+    requestAnimationFrame(frame);
+  }
+  // 菜单背景：只放底座（与原版一致）
+  reset(); state = 'menu'; cur = null;
+  frame();  // 同步画完首帧、点按已绑定，再上报首屏就绪
+  ready();
+</script>
+</body>
+</html>

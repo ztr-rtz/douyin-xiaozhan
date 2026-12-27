@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="openplay-orientation" content="portrait">
+<title>正好10秒</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; overflow:hidden; background:#0d2137; }
+  canvas { display:block; touch-action:none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+  if (typeof dy === 'undefined') {
+    window.dy = { deferFeedReady: function(){ return function(){}; } };
+  }
+  const ready = dy.deferFeedReady();
+
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+  var W = 0, H = 0;
+  var bgGrad = null, btnGrad = null;
+
+  function resize(){
+    W = window.innerWidth;
+    H = window.innerHeight;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, '#0d2137');
+    bgGrad.addColorStop(0.55, '#123a5c');
+    bgGrad.addColorStop(1, '#0f5e63');
+    var bu = Math.min(W/390, H/720) || 1;
+    btnGrad = ctx.createLinearGradient(0, 0, 0, 60*bu);
+    btnGrad.addColorStop(0, '#ffe27a');
+    btnGrad.addColorStop(1, '#ffb84d');
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  var TARGET = 10, BLIND_AT = 3, AUTO_STOP = 15;
+  var state = 'home'; // home | arming | running | done
+  var t0 = 0, tries = 0, best = NaN, resultT = 0;
+  var parts = [];
+  var btn = { x:0, y:0, w:0, h:0 };
+  var FONT = '"PingFang SC","Microsoft YaHei",sans-serif';
+
+  function verdict(d){
+    if(d <= 0.01) return '🏆 人形原子钟！这都能停准？';
+    if(d <= 0.05) return '🔥 离谱的准，评论区见';
+    if(d <= 0.10) return '🎯 节奏大师，就差一丢丢';
+    if(d <= 0.25) return '👏 很稳，再试一次能进0.1';
+    if(d <= 0.50) return '😤 差一点点，不服再来';
+    if(d <= 1.00) return '🌀 感觉派选手';
+    return '🚀 时间感离家出走了';
+  }
+
+  function start(){
+    state = 'arming';
+    parts = [];
+    t0 = performance.now();
+    setTimeout(function(){ if(state === 'arming') state = 'running'; }, 350);
+  }
+
+  function stop(t){
+    state = 'done';
+    resultT = t;
+    tries++;
+    var d = Math.abs(t - TARGET);
+    if(isNaN(best) || d < best) best = d;
+    if(d <= 0.10) confetti();
+  }
+
+  function confetti(){
+    parts = [];
+    var colors = ['#ffe27a','#7dffa8','#9fd8e8','#ff9dd2','#ffb84d'];
+    for(var i = 0; i < 140; i++){
+      parts.push({
+        x: W/2, y: H*0.35,
+        vx: (Math.random()-0.5)*11, vy: -Math.random()*10-4,
+        s: Math.random()*7+4, c: colors[i % colors.length],
+        r: Math.random()*Math.PI
+      });
+    }
+  }
+
+  canvas.addEventListener('pointerdown', function(e){
+    if(state === 'running'){
+      stop((performance.now() - t0) / 1000);
+    } else if(state === 'home' || state === 'done'){
+      var x = e.clientX, y = e.clientY;
+      if(x >= btn.x && x <= btn.x + btn.w && y >= btn.y && y <= btn.y + btn.h) start();
+    }
+  });
+
+  function roundRect(x, y, w, h, r){
+    ctx.beginPath();
+    ctx.moveTo(x+r, y);
+    ctx.arcTo(x+w, y, x+w, y+h, r);
+    ctx.arcTo(x+w, y+h, x, y+h, r);
+    ctx.arcTo(x, y+h, x, y, r);
+    ctx.arcTo(x, y, x+w, y, r);
+    ctx.closePath();
+  }
+
+  // segments: [[text, color], ...] centered at cx
+  function richLine(segments, cx, y, font, shadowDy){
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
+    var total = 0, i;
+    for(i = 0; i < segments.length; i++) total += ctx.measureText(segments[i][0]).width;
+    ctx.textAlign = 'left';
+    if(shadowDy){
+      var sx = cx - total/2;
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      for(i = 0; i < segments.length; i++){
+        ctx.fillText(segments[i][0], sx, y + shadowDy);
+        sx += ctx.measureText(segments[i][0]).width;
+      }
+    }
+    var x = cx - total/2;
+    for(i = 0; i < segments.length; i++){
+      ctx.fillStyle = segments[i][1];
+      ctx.fillText(segments[i][0], x, y);
+      x += ctx.measureText(segments[i][0]).width;
+    }
+  }
+
+  function drawButton(label, cx, cy, u){
+    btn.w = 230*u; btn.h = 60*u;
+    btn.x = cx - btn.w/2; btn.y = cy - btn.h/2;
+    roundRect(btn.x, btn.y + 8*u, btn.w, btn.h, btn.h/2);
+    ctx.fillStyle = '#7a5c2e';
+    ctx.fill();
+    ctx.save();
+    ctx.translate(btn.x, btn.y);
+    roundRect(0, 0, btn.w, btn.h, btn.h/2);
+    ctx.fillStyle = btnGrad;
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#123a5c';
+    ctx.font = '800 ' + (20*u) + 'px ' + FONT;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, cy + 1*u);
+  }
+
+  function drawHUD(u){
+    var top = Math.max(28*u, H*0.045);
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.font = (13*u) + 'px ' + FONT;
+    ctx.textAlign = 'left';
+    ctx.fillText('已挑战', 20*u, top);
+    ctx.textAlign = 'right';
+    ctx.fillText('最接近纪录', W - 20*u, top);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 ' + (22*u) + 'px ' + FONT;
+    ctx.textAlign = 'left';
+    ctx.fillText(tries + ' 次', 20*u, top + 20*u);
+    ctx.textAlign = 'right';
+    ctx.fillText(isNaN(best) ? '—' : '±' + best.toFixed(2) + ' 秒', W - 20*u, top + 20*u);
+  }
+
+  function draw(now){
+    var u = Math.min(W/390, H/720);
+    if(u <= 0) u = 1;
+    var cx = W/2, cy = H/2;
+
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    drawHUD(u);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if(state === 'home'){
+      richLine([['正好', '#ffffff'], ['10', '#ffe27a'], ['秒', '#ffffff']],
+        cx, cy - 190*u, '900 ' + (54*u) + 'px ' + FONT, 5*u);
+      var subFont = (16*u) + 'px ' + FONT;
+      var lines = [
+        [['秒表跑到 ', 'rgba(255,255,255,0.92)'], ['3.00 秒', '#ffe27a'], [' 后就会消失', 'rgba(255,255,255,0.92)']],
+        [['剩下全靠感觉——', 'rgba(255,255,255,0.92)']],
+        [['在正好 ', 'rgba(255,255,255,0.92)'], ['10.00 秒', '#ffe27a'], [' 时点停它', 'rgba(255,255,255,0.92)']],
+        [['你能差几毫秒？', 'rgba(255,255,255,0.92)']]
+      ];
+      for(var i = 0; i < lines.length; i++){
+        richLine(lines[i], cx, cy - 105*u + i*32*u, subFont);
+      }
+      drawButton('开始计时', cx, cy + 90*u, u);
+
+    } else if(state === 'arming' || state === 'running'){
+      var t = (now - t0) / 1000;
+      if(t >= AUTO_STOP){ stop(AUTO_STOP); }
+      else {
+        var blind = t >= BLIND_AT;
+        var r = Math.min(124*u, W*0.38);
+        var ry = cy - 50*u;
+        ctx.lineWidth = 10*u;
+        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+        ctx.beginPath();
+        ctx.arc(cx, ry, r, 0, Math.PI*2);
+        ctx.stroke();
+        var prog = Math.min(blind ? BLIND_AT : t, TARGET) / TARGET;
+        ctx.strokeStyle = '#ffe27a';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx, ry, r, -Math.PI/2, -Math.PI/2 + prog*Math.PI*2);
+        ctx.stroke();
+
+        ctx.font = '900 ' + Math.min(84*u, r*0.62) + 'px ' + FONT;
+        var timerText = blind ? '?.??' : t.toFixed(2);
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fillText(timerText, cx, ry + 6*u);
+        if(blind){
+          ctx.globalAlpha = 0.55 + 0.45 * (0.5 + 0.5*Math.sin(now/1000*Math.PI*2));
+          ctx.fillStyle = '#9fd8e8';
+        } else {
+          ctx.fillStyle = '#ffffff';
+        }
+        ctx.fillText(timerText, cx, ry);
+        ctx.globalAlpha = 1;
+
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.font = (17*u) + 'px ' + FONT;
+        ctx.fillText(blind ? '靠感觉…数到10就点！' : '盯紧它…3秒后它就消失', cx, ry + r + 45*u);
+
+        ctx.globalAlpha = 0.55 + 0.45 * (0.5 + 0.5*Math.sin(now/1000*Math.PI*2/1.6));
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.font = (15*u) + 'px ' + FONT;
+        ctx.fillText('点屏幕任意处停表', cx, H - 44*u);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    if(state === 'done'){
+      var d = Math.abs(resultT - TARGET);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.font = (16*u) + 'px ' + FONT;
+      ctx.fillText('你停在了', cx, cy - 185*u);
+
+      ctx.font = '900 ' + (92*u) + 'px ' + FONT;
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillText(resultT.toFixed(2), cx, cy - 105*u + 6*u);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(resultT.toFixed(2), cx, cy - 105*u);
+
+      var dir = resultT < TARGET ? '早了' : (resultT > TARGET ? '晚了' : '');
+      ctx.fillStyle = d <= 0.10 ? '#7dffa8' : (d <= 0.50 ? '#ffe27a' : '#ff9d9d');
+      ctx.font = '900 ' + (30*u) + 'px ' + FONT;
+      ctx.fillText(d < 0.005 ? '正好 10.00 秒！！' : dir + ' ' + d.toFixed(2) + ' 秒', cx, cy - 25*u);
+
+      var v = verdict(d);
+      var vSize = 22*u;
+      ctx.font = '800 ' + vSize + 'px ' + FONT;
+      while(ctx.measureText(v).width > W - 40*u && vSize > 12*u){
+        vSize -= 1;
+        ctx.font = '800 ' + vSize + 'px ' + FONT;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(v, cx, cy + 22*u);
+
+      drawButton('再来一次', cx, cy + 105*u, u);
+
+      // confetti
+      var alive = false;
+      for(var j = 0; j < parts.length; j++){
+        var p = parts[j];
+        p.x += p.vx; p.y += p.vy; p.vy += 0.28; p.r += 0.12;
+        if(p.y < H + 20){
+          alive = true;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.r);
+          ctx.fillStyle = p.c;
+          ctx.fillRect(-p.s/2, -p.s/2, p.s, p.s*0.62);
+          ctx.restore();
+        }
+      }
+      if(!alive) parts = [];
+    }
+  }
+
+  function frame(now){
+    draw(now);
+    requestAnimationFrame(frame);
+  }
+
+  draw(performance.now());
+  ready();
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>
