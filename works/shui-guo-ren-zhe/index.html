@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="openplay-orientation" content="portrait"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><title>水果忍者</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#2a1608;touch-action:none;overscroll-behavior:none}canvas{width:100%;height:100%;display:block;outline:none;touch-action:none}</style></head>
+<body><canvas id="game" aria-label="水果忍者：滑动切开水果，避开炸弹" tabindex="0"></canvas>
+<script>
+'use strict';
+if(typeof dy==='undefined'){window.dy={deferFeedReady:function(){return function(){};}};}
+const ready=dy.deferFeedReady();let readyDone=false;
+const canvas=document.getElementById('game'),c=canvas.getContext('2d');
+const W=360,H=640,TAU=Math.PI*2,G=900;
+const FRUITS=[{e:'🍉',col:'#ff5a6e'},{e:'🍎',col:'#ff6b5e'},{e:'🍊',col:'#ffa53d'},{e:'🍋',col:'#ffd94d'},{e:'🍇',col:'#b07fe8'},{e:'🍓',col:'#ff7d9c'},{e:'🥝',col:'#8fd14f'}];
+let scale=1,ox=0,oy=0,mode='intro',score=0,lives=3,best=0,items=[],halves=[],trail=[],spawnT=0,last=0,flash=0,combo=0,comboT=0;
+try{best=Math.max(0,Number(localStorage.getItem('shui-guo-ren-zhe-best'))||0)}catch(e){}
+function fit(){let dpr=Math.min(3,window.devicePixelRatio||1),r=canvas.getBoundingClientRect();canvas.width=Math.max(1,Math.round(r.width*dpr));canvas.height=Math.max(1,Math.round(r.height*dpr));scale=Math.min(canvas.width/W,canvas.height/H);ox=(canvas.width-W*scale)/2;oy=(canvas.height-H*scale)/2;}
+addEventListener('resize',fit);fit();
+function txt(s,x,y,size,col,weight){c.fillStyle=col||'#fff';c.font=(weight||600)+' '+(size||16)+'px "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(s,x,y);}
+function start(){mode='play';score=0;lives=3;items=[];halves=[];trail=[];spawnT=.3;combo=0;flash=0;}
+function end(){mode='over';if(score>best){best=score;try{localStorage.setItem('shui-guo-ren-zhe-best',best)}catch(e){}}}
+function spawn(){
+  let n=1+Math.floor(Math.random()*(score>30?3:2));
+  for(let i=0;i<n;i++){
+    let bomb=Math.random()<.16,f=FRUITS[Math.floor(Math.random()*FRUITS.length)];
+    items.push({x:50+Math.random()*(W-100),y:H+40,vx:(Math.random()-.5)*160,vy:-(680+Math.random()*220),r:bomb?24:27,bomb:bomb,e:bomb?'💣':f.e,col:f.col,rot:Math.random()*TAU,vr:(Math.random()-.5)*4,sliced:false});
+  }
+}
+function update(dt){
+  for(let h of halves){h.vy+=G*dt;h.x+=h.vx*dt;h.y+=h.vy*dt;h.rot+=h.vr*dt;}
+  halves=halves.filter(h=>h.y<H+80);
+  if(flash>0)flash=Math.max(0,flash-dt*2.5);
+  if(mode!=='play')return;
+  spawnT-=dt;if(spawnT<=0){spawn();spawnT=Math.max(.55,1.15-score*.008);}
+  if(comboT>0){comboT-=dt;if(comboT<=0)combo=0;}
+  for(let it of items){it.vy+=G*dt;it.x+=it.vx*dt;it.y+=it.vy*dt;it.rot+=it.vr*dt;
+    if(it.x<it.r){it.x=it.r;it.vx=Math.abs(it.vx);}if(it.x>W-it.r){it.x=W-it.r;it.vx=-Math.abs(it.vx);}}
+  items=items.filter(it=>{
+    if(it.y>H+50&&it.vy>0){
+      if(!it.bomb&&!it.sliced){lives--;combo=0;flash=.6;if(lives<=0)end();}
+      return false;
+    }
+    return true;
+  });
+}
+function sliceAt(x,y){
+  if(mode!=='play')return;
+  for(let it of items){
+    if(it.sliced)continue;
+    let dx=it.x-x,dy=it.y-y;
+    if(dx*dx+dy*dy<(it.r+14)*(it.r+14)){
+      it.sliced=true;
+      if(it.bomb){lives--;combo=0;flash=1;halves.push({x:it.x,y:it.y,vx:-90,vy:-80,rot:0,vr:-4,e:'💥',r:30});if(lives<=0)end();}
+      else{combo++;comboT=1.2;score+=10+Math.min(combo-1,9)*2;
+        halves.push({x:it.x-8,y:it.y,vx:-110,vy:-60,rot:it.rot,vr:-5,e:it.e,r:it.r});
+        halves.push({x:it.x+8,y:it.y,vx:110,vy:-60,rot:it.rot,vr:5,e:it.e,r:it.r});}
+    }
+  }
+  items=items.filter(it=>!it.sliced);
+}
+function drawItem(it){
+  c.save();c.translate(it.x,it.y);c.rotate(it.rot);
+  if(it.bomb){c.beginPath();c.arc(0,0,it.r,0,TAU);c.fillStyle='#23232b';c.fill();c.strokeStyle='#ff5a5a';c.lineWidth=2;c.stroke();}
+  else{c.beginPath();c.arc(0,0,it.r,0,TAU);c.fillStyle=it.col;c.globalAlpha=.25;c.fill();c.globalAlpha=1;}
+  txt(it.e,0,2,it.r*1.5,'#fff',400);
+  c.restore();
+}
+function draw(){
+  c.setTransform(1,0,0,1,0,0);c.fillStyle='#2a1608';c.fillRect(0,0,canvas.width,canvas.height);
+  c.setTransform(scale,0,0,scale,ox,oy);
+  let g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,'#3d2010');g.addColorStop(1,'#1c0e05');c.fillStyle=g;c.fillRect(0,0,W,H);
+  c.strokeStyle='rgba(255,200,140,.07)';c.lineWidth=14;
+  for(let i=0;i<6;i++){c.beginPath();c.moveTo(i*72,0);c.lineTo(i*72,H);c.stroke();}
+  if(flash>0){c.fillStyle='rgba(255,60,60,'+(flash*.32)+')';c.fillRect(0,0,W,H);}
+  for(let h of halves){c.save();c.translate(h.x,h.y);c.rotate(h.rot);c.globalAlpha=.85;txt(h.e,0,0,h.r*1.3,'#fff',400);c.restore();c.globalAlpha=1;}
+  if(mode==='intro'){
+    txt('🍉',110,190,74,'#fff',400);txt('🍊',250,190,74,'#fff',400);txt('🍓',180,262,64,'#fff',400);
+    txt('水果忍者',180,370,54,'#ffffff',800);
+    txt('滑动切开水果得分',180,426,19,'#ffd9a8',500);
+    txt('切到炸弹、漏掉水果都扣命',180,458,16,'#c9a87c',500);
+    txt('点击开始',180,540,25,'#ffd94d',700);
+    if(best>0)txt('最高分 '+best,180,592,15,'#c9a87c',500);
+  }else{
+    for(let it of items)drawItem(it);
+    txt('分数 '+score,66,36,20,'#ffffff',700);
+    txt('♥'.repeat(Math.max(0,lives)),302,36,19,'#ff819e',700);
+    if(combo>=3)txt('连切 x'+combo,180,72,18,'#ffd94d',700);
+    if(mode==='over'){
+      c.fillStyle='rgba(20,10,4,.74)';c.fillRect(0,0,W,H);
+      txt('游戏结束',180,240,42,'#ffffff',800);
+      txt('得分 '+score,180,312,30,'#ffd94d',700);
+      txt('最高分 '+best,180,358,17,'#ffd9a8',500);
+      txt('点击再来一局',180,452,23,'#8fd14f',700);
+    }
+  }
+  // blade trail
+  if(trail.length>1){c.beginPath();c.moveTo(trail[0].x,trail[0].y);for(let p of trail)c.lineTo(p.x,p.y);c.strokeStyle='rgba(190,240,255,.9)';c.lineWidth=4;c.lineCap='round';c.stroke();c.lineCap='butt';}
+  if(!readyDone){readyDone=true;try{ready();}catch(e){}}
+}
+function loop(t){let dt=Math.min(.05,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(loop);}
+requestAnimationFrame(loop);
+function toXY(e){let r=canvas.getBoundingClientRect();return{x:((e.clientX-r.left)*canvas.width/r.width-ox)/scale,y:((e.clientY-r.top)*canvas.height/r.height-oy)/scale};}
+let down=false;
+canvas.addEventListener('pointerdown',e=>{e.preventDefault();down=true;let p=toXY(e);trail=[p];
+  if(mode==='intro'||mode==='over'){start();}else sliceAt(p.x,p.y);});
+canvas.addEventListener('pointermove',e=>{if(!down)return;let p=toXY(e);trail.push(p);if(trail.length>14)trail.shift();sliceAt(p.x,p.y);});
+addEventListener('pointerup',()=>{down=false;trail=[];});
+</script></body></html>
