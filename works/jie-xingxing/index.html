@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="openplay-orientation" content="portrait"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><title>接星星</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0a1030;touch-action:none;overscroll-behavior:none}canvas{width:100%;height:100%;display:block;outline:none;touch-action:none}</style></head>
+<body><canvas id="game" aria-label="接星星：拖动篮子接住星星，躲开炸弹" tabindex="0"></canvas>
+<script>
+'use strict';
+if(typeof dy==='undefined'){window.dy={deferFeedReady:function(){return function(){};}};}
+const ready=dy.deferFeedReady();let readyDone=false;
+const canvas=document.getElementById('game'),c=canvas.getContext('2d');
+const W=360,H=640,TAU=Math.PI*2;
+let scale=1,ox=0,oy=0,mode='intro',score=0,lives=3,timeLeft=30,basketX=180,items=[],spawnT=0,last=0,flash=0,best=0,combo=0;
+try{best=Math.max(0,Number(localStorage.getItem('jie-xingxing-best'))||0)}catch(e){}
+const starsBg=Array.from({length:90},()=>({x:Math.random()*W,y:Math.random()*H,r:.4+Math.random()*1.3,a:.15+Math.random()*.5}));
+function fit(){let dpr=Math.min(3,window.devicePixelRatio||1),r=canvas.getBoundingClientRect();canvas.width=Math.max(1,Math.round(r.width*dpr));canvas.height=Math.max(1,Math.round(r.height*dpr));scale=Math.min(canvas.width/W,canvas.height/H);ox=(canvas.width-W*scale)/2;oy=(canvas.height-H*scale)/2;}
+addEventListener('resize',fit);fit();
+function txt(s,x,y,size,col,weight){c.fillStyle=col||'#fff';c.font=(weight||600)+' '+(size||16)+'px "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(s,x,y);}
+function star(x,y,r,col){c.beginPath();for(let i=0;i<10;i++){let a=-Math.PI/2+i*Math.PI/5,rr=i%2?r*.45:r,px=x+Math.cos(a)*rr,py=y+Math.sin(a)*rr;i?c.lineTo(px,py):c.moveTo(px,py);}c.closePath();c.fillStyle=col;c.fill();}
+function start(){mode='play';score=0;lives=3;timeLeft=30;items=[];spawnT=0;combo=0;basketX=180;}
+function end(){mode='over';if(score>best){best=score;try{localStorage.setItem('jie-xingxing-best',best)}catch(e){}}}
+function spawn(){let bomb=Math.random()<.22;items.push({x:24+Math.random()*(W-48),y:-24,vy:150+Math.random()*130+(30-timeLeft)*4,bomb:bomb,r:bomb?15:14,rot:Math.random()*TAU});}
+function update(dt){
+  if(mode!=='play')return;
+  timeLeft-=dt;if(timeLeft<=0){timeLeft=0;end();return;}
+  spawnT-=dt;if(spawnT<=0){spawn();spawnT=Math.max(.32,.75-(30-timeLeft)*.014);}
+  for(let it of items){it.y+=it.vy*dt;it.rot+=dt*2;}
+  items=items.filter(it=>{
+    if(it.y>560&&it.y<600&&Math.abs(it.x-basketX)<46){
+      if(it.bomb){lives--;combo=0;flash=1;if(lives<=0)end();}
+      else{combo++;score+=10+Math.min(combo,10);}
+      return false;
+    }
+    if(it.y>H+30){if(!it.bomb){combo=0;}return false;}
+    return true;
+  });
+  if(flash>0)flash=Math.max(0,flash-dt*3);
+}
+function draw(){
+  c.setTransform(1,0,0,1,0,0);c.fillStyle='#0a1030';c.fillRect(0,0,canvas.width,canvas.height);
+  c.setTransform(scale,0,0,scale,ox,oy);
+  let g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0a1030');g.addColorStop(1,'#1b2a6b');c.fillStyle=g;c.fillRect(0,0,W,H);
+  for(let s of starsBg){c.globalAlpha=s.a;c.fillStyle='#cfe4ff';c.beginPath();c.arc(s.x,s.y,s.r,0,TAU);c.fill();}
+  c.globalAlpha=1;
+  if(flash>0){c.fillStyle='rgba(255,70,70,'+(flash*.35)+')';c.fillRect(0,0,W,H);}
+  if(mode==='intro'){
+    star(180,190,54,'#ffd94d');star(96,130,20,'#ffe98a');star(268,140,16,'#ffe98a');
+    txt('接星星',180,300,52,'#ffffff',800);
+    txt('拖动篮子接住星星，躲开炸弹',180,352,18,'#bcd2ff',500);
+    txt('30 秒，看你能接多少',180,384,16,'#8fa8d8',500);
+    txt('点击开始',180,470,24,'#ffd94d',700);
+    if(best>0)txt('最高分 '+best,180,530,15,'#8fa8d8',500);
+  }else{
+    txt('分数 '+score,64,36,20,'#ffffff',700);
+    txt(Math.ceil(timeLeft)+' 秒',180,36,20,timeLeft<6?'#ff8080':'#ffd94d',700);
+    txt('♥'.repeat(Math.max(0,lives)),300,36,18,'#ff819e',700);
+    if(combo>=3)txt('连击 x'+combo,180,72,16,'#6ef5db',700);
+    for(let it of items){
+      if(it.bomb){c.beginPath();c.arc(it.x,it.y,it.r,0,TAU);c.fillStyle='#2b2f3a';c.fill();c.strokeStyle='#ff5a5a';c.lineWidth=2;c.stroke();txt('💣',it.x,it.y,20,'#fff',400);}
+      else star(it.x,it.y,it.r,'#ffd94d');
+    }
+    // basket
+    c.beginPath();c.moveTo(basketX-46,560);c.lineTo(basketX+46,560);c.lineTo(basketX+34,600);c.lineTo(basketX-34,600);c.closePath();
+    c.fillStyle='#c97b3d';c.fill();c.strokeStyle='#8a4f1f';c.lineWidth=3;c.stroke();
+    c.fillStyle='#e09a52';c.fillRect(basketX-48,552,96,12);
+    if(mode==='over'){
+      c.fillStyle='rgba(5,8,30,.72)';c.fillRect(0,0,W,H);
+      txt(lives<=0?'炸没啦':'时间到',180,240,40,'#ffffff',800);
+      txt('得分 '+score,180,310,30,'#ffd94d',700);
+      txt('最高分 '+best,180,356,17,'#bcd2ff',500);
+      txt('点击再来一局',180,450,23,'#6ef5db',700);
+    }
+  }
+  if(!readyDone){readyDone=true;try{ready();}catch(e){}}
+}
+function loop(t){let dt=Math.min(.05,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(loop);}
+requestAnimationFrame(loop);
+function toX(e){let r=canvas.getBoundingClientRect();return ((e.clientX-r.left)*canvas.width/r.width-ox)/scale;}
+canvas.addEventListener('pointerdown',e=>{e.preventDefault();if(mode==='intro'||mode==='over'){start();}else basketX=Math.max(46,Math.min(W-46,toX(e)));});
+canvas.addEventListener('pointermove',e=>{if(mode==='play')basketX=Math.max(46,Math.min(W-46,toX(e)));});
+</script></body></html>
