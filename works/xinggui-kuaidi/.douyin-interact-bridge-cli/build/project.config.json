@@ -1,0 +1,11 @@
+{
+  "appid": "tt26da5067b9f26a5c21",
+  "compileType": "game",
+  "projectname": "星轨快递",
+  "setting": {
+    "es6": false,
+    "minified": false,
+    "postcss": false,
+    "urlCheck": false
+  }
+}

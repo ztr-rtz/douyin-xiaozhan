@@ -1,0 +1,14 @@
+{
+ "task_id": "7724234943232592640",
+ "app_id": "tt26da5067b9f26a5c21",
+ "last_upload": {
+  "platform": "mobile",
+  "version": "0.0.1",
+  "package_uri": "tos-cn-i-bgurc648h6/b9230ad2d8ba4f16b808972b6b762ced.zip",
+  "package_path": "/home/hatch/workspace/douyin-xiaozhan-repo/works/xinggui-kuaidi/.douyin-interact-bridge-cli/uploads/douyin-interact-bridge-1848397679.zip",
+  "package_sha256": "e0973852ebd752ca2aff43accc19d497baa37b4ce60169968cf9fc5cef40545f",
+  "code_sha256": "57ac109e3b8263b1e627f54ba7e60754c2f35a906c806d0593760a9c400382dc",
+  "language_policy_version": 1,
+  "at": "2026-12-28T08:17:35Z"
+ }
+}
