@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="openplay-orientation" content="portrait"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><title>愤怒的小鸟</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#7ec8f7;touch-action:none;overscroll-behavior:none}canvas{width:100%;height:100%;display:block;outline:none;touch-action:none}</style></head>
+<body><canvas id="game" aria-label="愤怒的小鸟：拖拽弹弓发射小鸟，撞倒木塔消灭绿猪" tabindex="0"></canvas>
+<script>
+'use strict';
+if(typeof dy==='undefined'){window.dy={deferFeedReady:function(){return function(){};}};}
+const ready=dy.deferFeedReady();let readyDone=false;
+const canvas=document.getElementById('game'),c=canvas.getContext('2d');
+const W=360,H=640,TAU=Math.PI*2,G=820,GROUND=566;
+const ANCHOR={x:74,y:492};
+let scale=1,ox=0,oy=0,mode='intro',score=0,best=0,birdsLeft=3,last=0,settleT=0,msg='',msgT=0;
+let bird=null,blocks=[],pigs=[],parts=[],drag=null,launched=false;
+try{best=Math.max(0,Number(localStorage.getItem('fen-nu-de-xiao-niao-best'))||0)}catch(e){}
+function fit(){let dpr=Math.min(3,window.devicePixelRatio||1),r=canvas.getBoundingClientRect();canvas.width=Math.max(1,Math.round(r.width*dpr));canvas.height=Math.max(1,Math.round(r.height*dpr));scale=Math.min(canvas.width/W,canvas.height/H);ox=(canvas.width-W*scale)/2;oy=(canvas.height-H*scale)/2;}
+addEventListener('resize',fit);fit();
+function txt(s,x,y,size,col,weight){c.fillStyle=col||'#fff';c.font=(weight||600)+' '+(size||16)+'px "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(s,x,y);}
+function block(x,y,w,h,kind){blocks.push({x:x,y:y,w:w,h:h,kind:kind||'wood',hp:kind==='stone'?3:2,vx:0,vy:0,ang:0,va:0,dyn:false,dead:false});}
+function pig(x,y){pigs.push({x:x,y:y,r:17,vx:0,vy:0,hp:1,dead:false});}
+function build(){
+  blocks=[];pigs=[];parts=[];
+  // tower: two columns + beams, pigs inside/under
+  block(238,GROUND-38,16,76);block(316,GROUND-38,16,76);
+  block(277,GROUND-84,104,14);
+  pig(277,GROUND-17);
+  block(252,GROUND-126,14,70);block(302,GROUND-126,14,70);
+  block(277,GROUND-168,88,14,'stone');
+  pig(277,GROUND-108);
+  block(277,GROUND-196,16,42);
+  block(277,GROUND-224,64,13);
+  pig(277,GROUND-188);
+  block(196,GROUND-30,14,60);block(196,GROUND-67,52,13);
+  pig(196,GROUND-14);
+}
+function newBird(){bird={x:ANCHOR.x,y:ANCHOR.y,r:17,vx:0,vy:0,state:'ready',rest:0};launched=false;drag=null;}
+function start(){mode='play';score=0;birdsLeft=3;build();newBird();msg='拖住小鸟往后拉，松手发射！';msgT=2.6;}
+function end(){mode='over';if(score>best){best=score;try{localStorage.setItem('fen-nu-de-xiao-niao-best',best)}catch(e){}}}
+function burst(x,y,col,n){for(let i=0;i<(n||12);i++){let a=Math.random()*TAU,s=60+Math.random()*190;parts.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-70,life:.7,col:col,r:2+Math.random()*3.5});}}
+function supported(b){
+  if(b.y+b.h/2>=GROUND-2)return true;
+  for(let o of blocks){if(o===b||o.dead)continue;
+    let overlapX=Math.min(b.x+b.w/2,o.x+o.w/2)-Math.max(b.x-b.w/2,o.x-o.w/2);
+    let gap=(o.y-o.h/2)-(b.y+b.h/2);
+    if(overlapX>8&&gap>=-4&&gap<7)return true;}
+  return false;
+}
+function knock(b,vx,vy,spin){b.dyn=true;b.vx+=vx;b.vy+=vy;b.va+=spin;}
+function hitBlock(b,sp){
+  b.hp-=sp>430?2:1;
+  if(b.hp<=0&&!b.dead){b.dead=true;score+=20;burst(b.x,b.y,b.kind==='stone'?'#9aa3ad':'#c98a4b',14);}
+}
+function killPig(p){if(p.dead)return;p.dead=true;score+=100;burst(p.x,p.y,'#7ed957',18);msg='消灭绿猪 +100';msgT=1.4;}
+function circleRect(cx,cy,r,b){
+  let nx=Math.max(b.x-b.w/2,Math.min(cx,b.x+b.w/2)),ny=Math.max(b.y-b.h/2,Math.min(cy,b.y+b.h/2));
+  let dx=cx-nx,dy=cy-ny;return dx*dx+dy*dy<r*r;
+}
+function update(dt){
+  for(let p of parts){p.vy+=G*.7*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;}
+  parts=parts.filter(p=>p.life>0);
+  if(msgT>0)msgT-=dt;
+  if(mode!=='play')return;
+  // blocks physics
+  for(let b of blocks){if(b.dead)continue;
+    if(!b.dyn&&!supported(b)){b.dyn=true;b.vy=0;b.va=(Math.random()-.5)*.6;}
+    if(b.dyn){
+      b.vy+=G*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.ang+=b.va*dt;
+      b.vx*=.995;
+      let floor=GROUND-b.h/2;
+      if(b.y>=floor){let impact=b.vy;b.y=floor;b.vy=0;b.vx*=.55;b.va*=.4;
+        if(Math.abs(b.ang)>.5)b.ang+=((b.ang>0?Math.PI/2:-Math.PI/2)-b.ang)*.25;else b.ang*=.6;
+        if(impact>520)hitBlock(b,impact);
+        if(Math.abs(b.vx)<14&&Math.abs(b.va)<.25){b.dyn=false;b.vx=0;b.va=0;}}
+      if(b.x<20){b.x=20;b.vx=Math.abs(b.vx)*.5;}
+      if(b.x>W-10){b.x=W-10;b.vx=-Math.abs(b.vx)*.5;}
+      // falling block crushes pig
+      if(Math.abs(b.vy)>150)for(let p of pigs){if(!p.dead&&circleRect(p.x,p.y,p.r,b))killPig(p);}
+    }
+  }
+  blocks=blocks.filter(b=>!b.dead);
+  // pigs gravity / crush check
+  for(let p of pigs){if(p.dead)continue;
+    let floor=GROUND-p.r,rest=floor;
+    for(let b of blocks){let overlapX=Math.min(p.x+p.r,b.x+b.w/2)-Math.max(p.x-p.r,b.x-b.w/2);
+      if(overlapX>10&&b.y-b.h/2>=p.y)rest=Math.min(rest,b.y-b.h/2-p.r);}
+    if(p.y<rest-1){p.vy+=G*dt;p.y+=p.vy*dt;
+      if(p.y>=rest){if(p.vy>560)killPig(p);p.y=rest;p.vy=0;}}
+    else p.vy=0;
+  }
+  pigs=pigs.filter(p=>!p.dead);
+  // bird flight
+  if(bird&&bird.state==='fly'){
+    bird.vy+=G*dt;bird.x+=bird.vx*dt;bird.y+=bird.vy*dt;
+    let sp=Math.hypot(bird.vx,bird.vy);
+    for(let b of blocks){if(b.dead)continue;
+      if(circleRect(bird.x,bird.y,bird.r,b)){
+        knock(b,bird.vx*.55,-Math.abs(bird.vy)*.18,(bird.y<b.y?-1:1)*(1+Math.random()*1.6));
+        if(sp>240)hitBlock(b,sp);
+        bird.vx*=.38;bird.vy*=.45;burst(bird.x,bird.y,'#ffd94d',7);
+      }}
+    for(let p of pigs){if(p.dead)continue;
+      let dx=bird.x-p.x,dy=bird.y-p.y;
+      if(dx*dx+dy*dy<(bird.r+p.r)*(bird.r+p.r)){if(sp>170)killPig(p);bird.vx*=.4;bird.vy*=.5;}}
+    if(bird.y>GROUND-bird.r){bird.y=GROUND-bird.r;bird.vy*=-.32;bird.vx*=.62;
+      if(Math.abs(bird.vy)<70)bird.vy=0;}
+    if(bird.x>W+40||bird.x<-40||(Math.hypot(bird.vx,bird.vy)<42&&bird.y>=GROUND-bird.r-2))bird.rest+=dt;else bird.rest=0;
+    if(bird.rest>.65||bird.x>W+40){
+      birdsLeft--;
+      if(pigs.length===0){score+=birdsLeft*50;msg='全部消灭！剩余小鸟奖励';end();}
+      else if(birdsLeft<=0){settleT=1.1;bird.state='done';}
+      else newBird();
+    }
+  }
+  if(settleT>0){settleT-=dt;if(settleT<=0&&mode==='play')end();}
+  if(mode==='play'&&pigs.length===0&&bird&&bird.state!=='fly'){score+=birdsLeft*50;end();}
+}
+function drawBird(x,y,r,ang){
+  c.save();c.translate(x,y);c.rotate(ang||0);
+  c.beginPath();c.arc(0,0,r,0,TAU);c.fillStyle='#e63946';c.fill();
+  c.beginPath();c.ellipse(2,r*.48,r*.62,r*.42,0,0,TAU);c.fillStyle='#ffe8d6';c.fill();
+  c.beginPath();c.moveTo(-r*.95,-r*.25);c.lineTo(-r*1.45,-r*.65);c.lineTo(-r*1.05,r*.05);c.closePath();c.fillStyle='#222';c.fill();
+  c.beginPath();c.moveTo(r*.55,-r*.12);c.lineTo(r*1.25,r*.12);c.lineTo(r*.55,r*.38);c.closePath();c.fillStyle='#ffb703';c.fill();
+  c.beginPath();c.arc(r*.38,-r*.28,r*.3,0,TAU);c.fillStyle='#fff';c.fill();
+  c.beginPath();c.arc(r*.5,-r*.28,r*.14,0,TAU);c.fillStyle='#222';c.fill();
+  c.strokeStyle='#222';c.lineWidth=r*.22;c.lineCap='round';
+  c.beginPath();c.moveTo(-r*.05,-r*.78);c.lineTo(r*.62,-r*.42);c.stroke();c.lineCap='butt';
+  c.beginPath();c.ellipse(-r*.42,r*.18,r*.42,r*.24,-.6,0,TAU);c.fillStyle='#c1273a';c.fill();
+  c.restore();
+}
+function drawPig(p){
+  c.save();c.translate(p.x,p.y);
+  c.beginPath();c.arc(-9,-14,6,0,TAU);c.arc(9,-14,6,0,TAU);c.fillStyle='#57a639';c.fill();
+  c.beginPath();c.arc(0,0,p.r,0,TAU);c.fillStyle='#7ed957';c.fill();
+  c.beginPath();c.ellipse(0,3,8,6,0,0,TAU);c.fillStyle='#a8e063';c.fill();
+  c.fillStyle='#3f7d2a';c.beginPath();c.arc(-3,3,1.8,0,TAU);c.arc(3,3,1.8,0,TAU);c.fill();
+  c.beginPath();c.arc(-7,-6,4.4,0,TAU);c.arc(7,-6,4.4,0,TAU);c.fillStyle='#fff';c.fill();
+  c.beginPath();c.arc(-6,-6,2,0,TAU);c.arc(6,-6,2,0,TAU);c.fillStyle='#222';c.fill();
+  c.restore();
+}
+function drawBlock(b){
+  c.save();c.translate(b.x,b.y);c.rotate(b.ang);
+  c.fillStyle=b.kind==='stone'?'#8d99ae':'#c98a4b';c.fillRect(-b.w/2,-b.h/2,b.w,b.h);
+  c.strokeStyle=b.kind==='stone'?'#5d6b7d':'#8a5a2b';c.lineWidth=2.5;c.strokeRect(-b.w/2+1,-b.h/2+1,b.w-2,b.h-2);
+  c.strokeStyle='rgba(0,0,0,.18)';c.lineWidth=1.5;
+  if(b.w>b.h){c.beginPath();c.moveTo(-b.w/2+4,0);c.lineTo(b.w/2-4,0);c.stroke();}
+  else{c.beginPath();c.moveTo(0,-b.h/2+4);c.lineTo(0,b.h/2-4);c.stroke();}
+  if(b.hp===1){c.strokeStyle='rgba(40,20,5,.75)';c.lineWidth=2;
+    c.beginPath();c.moveTo(-b.w/3,-b.h/3);c.lineTo(0,0);c.lineTo(b.w/4,b.h/3);c.stroke();}
+  c.restore();
+}
+function drawScene(){
+  let g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,'#6ec6ff');g.addColorStop(.72,'#cdeffd');g.addColorStop(1,'#eaffea');
+  c.fillStyle=g;c.fillRect(0,0,W,H);
+  c.fillStyle='rgba(255,255,255,.92)';
+  for(let cl of [[58,86,30],[150,54,22],[292,96,34],[330,150,20]]){
+    c.beginPath();c.arc(cl[0],cl[1],cl[2]*.62,0,TAU);c.arc(cl[0]+cl[2]*.55,cl[1]+4,cl[2]*.48,0,TAU);c.arc(cl[0]-cl[2]*.55,cl[1]+5,cl[2]*.45,0,TAU);c.fill();}
+  c.fillStyle='#8fd14f';c.beginPath();c.ellipse(40,GROUND+44,150,62,0,Math.PI,TAU);c.fill();
+  c.fillStyle='#74bd3e';c.beginPath();c.ellipse(330,GROUND+50,170,70,0,Math.PI,TAU);c.fill();
+  c.fillStyle='#5da334';c.fillRect(0,GROUND,W,H-GROUND);
+  c.fillStyle='#7c4a21';c.fillRect(0,GROUND+26,W,H-GROUND-26);
+  // slingshot back fork
+  c.strokeStyle='#6b3f1d';c.lineWidth=9;c.lineCap='round';
+  c.beginPath();c.moveTo(ANCHOR.x,GROUND);c.lineTo(ANCHOR.x,ANCHOR.y+16);c.stroke();
+  c.beginPath();c.moveTo(ANCHOR.x,ANCHOR.y+18);c.lineTo(ANCHOR.x-15,ANCHOR.y-14);c.stroke();
+  c.lineCap='butt';
+  for(let b of blocks)drawBlock(b);
+  for(let p of pigs)drawPig(p);
+  // trajectory dots while dragging
+  if(bird&&bird.state==='ready'&&drag){
+    let vx=(ANCHOR.x-bird.x)*6.4,vy=(ANCHOR.y-bird.y)*6.4,px=bird.x,py=bird.y;
+    c.fillStyle='rgba(255,255,255,.9)';
+    for(let i=0;i<16;i++){let t=i*.085,x=px+vx*t,y=py+vy*t+.5*G*t*t;
+      if(y>GROUND)break;c.beginPath();c.arc(x,y,3.4-i*.12,0,TAU);c.fill();}
+    c.strokeStyle='#3a2410';c.lineWidth=5;c.beginPath();
+    c.moveTo(ANCHOR.x-15,ANCHOR.y-14);c.lineTo(bird.x,bird.y);c.stroke();
+  }
+  if(bird&&bird.state!=='done')drawBird(bird.x,bird.y,bird.r,bird.state==='fly'?Math.atan2(bird.vy,bird.vx)*.55:0);
+  // slingshot front fork
+  c.strokeStyle='#845227';c.lineWidth=9;c.lineCap='round';
+  c.beginPath();c.moveTo(ANCHOR.x,ANCHOR.y+18);c.lineTo(ANCHOR.x+15,ANCHOR.y-14);c.stroke();c.lineCap='butt';
+  if(bird&&bird.state==='ready'&&drag){
+    c.strokeStyle='#3a2410';c.lineWidth=5;c.beginPath();
+    c.moveTo(ANCHOR.x+15,ANCHOR.y-14);c.lineTo(bird.x,bird.y);c.stroke();}
+  for(let p of parts){c.globalAlpha=Math.max(0,p.life/.7);c.beginPath();c.arc(p.x,p.y,p.r,0,TAU);c.fillStyle=p.col;c.fill();}
+  c.globalAlpha=1;
+}
+function draw(){
+  c.setTransform(1,0,0,1,0,0);c.fillStyle='#6ec6ff';c.fillRect(0,0,canvas.width,canvas.height);
+  c.setTransform(scale,0,0,scale,ox,oy);
+  if(mode==='intro'){
+    build();newBird();drawScene();
+    c.fillStyle='rgba(20,60,110,.28)';c.fillRect(0,0,W,300);
+    drawBird(180,128,46,-.08);
+    txt('愤怒的小鸟',180,222,52,'#ffffff',800);
+    txt('拖拽弹弓，撞倒木塔消灭绿猪',180,268,18,'#eaf7ff',600);
+    c.fillStyle='#e63946';c.beginPath();c.ellipse(180,345,78,28,0,0,TAU);c.fill();
+    txt('开始发射',180,346,24,'#ffffff',800);
+    txt('只有 3 发，瞄准再松手',180,404,16,'#ffffff',600);
+    if(best>0)txt('最高分 '+best,180,440,15,'#eaf7ff',600);
+  }else{
+    drawScene();
+    txt('分数 '+score,64,36,20,'#ffffff',800);
+    txt('绿猪 ×'+pigs.length,180,36,18,'#ffffff',700);
+    for(let i=0;i<birdsLeft;i++)drawBird(306+i*0- (birdsLeft-1-i)*34,36,13,0);
+    if(msgT>0)txt(msg,180,76,17,'#ffffff',700);
+    if(mode==='over'){
+      c.fillStyle='rgba(15,45,80,.72)';c.fillRect(0,0,W,H);
+      txt(pigs.length===0?'全部消灭！':'游戏结束',180,226,44,'#ffffff',800);
+      txt('得分 '+score,180,298,32,'#ffd94d',800);
+      txt('最高分 '+best,180,346,17,'#eaf7ff',600);
+      txt(pigs.length===0?'绿猪一只不剩':'还剩 '+pigs.length+' 只绿猪',180,386,17,'#eaf7ff',600);
+      c.fillStyle='#e63946';c.beginPath();c.ellipse(180,462,84,29,0,0,TAU);c.fill();
+      txt('再来一局',180,463,24,'#ffffff',800);
+    }
+  }
+  if(!readyDone){readyDone=true;try{ready();}catch(e){}}
+}
+function loop(t){let dt=Math.min(.033,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(loop);}
+requestAnimationFrame(loop);
+function toXY(e){let r=canvas.getBoundingClientRect();return{x:((e.clientX-r.left)*canvas.width/r.width-ox)/scale,y:((e.clientY-r.top)*canvas.height/r.height-oy)/scale};}
+canvas.addEventListener('pointerdown',e=>{e.preventDefault();let p=toXY(e);
+  if(mode==='intro'||mode==='over'){start();return;}
+  if(bird&&bird.state==='ready'){
+    let dx=p.x-bird.x,dy=p.y-bird.y;
+    if(dx*dx+dy*dy<90*90){drag=p;bird.x=p.x;bird.y=p.y;clampDrag();}
+  }});
+function clampDrag(){
+  let dx=bird.x-ANCHOR.x,dy=bird.y-ANCHOR.y,d=Math.hypot(dx,dy),max=86;
+  if(d>max){bird.x=ANCHOR.x+dx/d*max;bird.y=ANCHOR.y+dy/d*max;}
+  if(bird.x>ANCHOR.x+14)bird.x=ANCHOR.x+14;
+  if(bird.y>GROUND-20)bird.y=GROUND-20;
+  if(bird.y<ANCHOR.y-70)bird.y=ANCHOR.y-70;
+}
+canvas.addEventListener('pointermove',e=>{if(!drag||!bird||bird.state!=='ready')return;
+  let p=toXY(e);bird.x=p.x;bird.y=p.y;clampDrag();});
+function release(){
+  if(!drag||!bird||bird.state!=='ready'){drag=null;return;}
+  let pull=Math.hypot(ANCHOR.x-bird.x,ANCHOR.y-bird.y);
+  drag=null;
+  if(pull<16){bird.x=ANCHOR.x;bird.y=ANCHOR.y;return;}
+  bird.vx=(ANCHOR.x-bird.x)*6.4;bird.vy=(ANCHOR.y-bird.y)*6.4;
+  bird.state='fly';launched=true;msg='';msgT=0;
+}
+addEventListener('pointerup',release);
+addEventListener('pointercancel',release);
+</script></body></html>
